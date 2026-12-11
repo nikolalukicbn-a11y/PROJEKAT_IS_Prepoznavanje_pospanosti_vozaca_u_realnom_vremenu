@@ -14,6 +14,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import torch
 from ultralytics import YOLO
 
 sys.stdout.reconfigure(encoding='utf-8')
@@ -27,6 +28,11 @@ IOU_THRESHOLD = 0.5
 MAX_DET = 1
 TARGET_FPS = 50
 CAMERA_ID = 0
+
+IMGSZ = 320
+FRAME_SKIP = 2
+NUM_THREADS_TORCH = 8
+NUM_THREADS_CV = 4
 
 CLASS_NAMES = {0: 'POSPAN', 1: 'BUDAN'}
 CLASS_COLORS = {0: (0, 0, 255), 1: (0, 255, 0)}  # BGR: crvena, zelena
@@ -65,9 +71,12 @@ def draw_overlay(frame, results, fps, frame_count):
 
             cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
 
-            label_size, _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 2)
-            cv2.rectangle(frame, (x1, y1 - label_size[1] - 10), (x1 + label_size[0], y1), color, -1)
-            cv2.putText(frame, label, (x1, y1 - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 2)
+            label_size, _ = cv2.getTextSize(
+                label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 2)
+            cv2.rectangle(
+                frame, (x1, y1 - label_size[1] - 10), (x1 + label_size[0], y1), color, -1)
+            cv2.putText(frame, label, (x1, y1 - 5),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 2)
 
         detekcije = f"Detekcija: {len(boxes)}"
     else:
@@ -105,6 +114,9 @@ def main():
 
     model = YOLO(model_path)
 
+    torch.set_num_threads(NUM_THREADS_TORCH)
+    cv2.setNumThreads(NUM_THREADS_CV)
+
     print("\n📷 Otvaram kameru...")
     cap = cv2.VideoCapture(CAMERA_ID)
     if not cap.isOpened():
@@ -116,7 +128,8 @@ def main():
     cap.set(cv2.CAP_PROP_FPS, 50)
 
     actual_fps = cap.get(cv2.CAP_PROP_FPS)
-    print(f"   Kamera: {int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))}x{int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))} @ {actual_fps:.0f} FPS")
+    print(
+        f"   Kamera: {int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))}x{int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))} @ {actual_fps:.0f} FPS")
 
     print("\n⚙️ Kontrole:")
     print("   Q = izlaz")
@@ -128,6 +141,7 @@ def main():
     fps_start = time.perf_counter()
     fps_counter = 0
     current_fps = 0
+    last_results = None
 
     while True:
         ret, frame = cap.read()
@@ -138,7 +152,12 @@ def main():
         frame_count += 1
         fps_counter += 1
 
-        results = model(frame, conf=CONF_THRESHOLD, iou=IOU_THRESHOLD, agnostic_nms=AGNOSTIC_NMS, max_det=MAX_DET, verbose=False)
+        if last_results is None or frame_count % FRAME_SKIP == 0:
+            results = model(frame, conf=CONF_THRESHOLD, iou=IOU_THRESHOLD,
+                            agnostic_nms=AGNOSTIC_NMS, max_det=MAX_DET, imgsz=IMGSZ, verbose=False)
+            last_results = results
+        else:
+            results = last_results
 
         now = time.perf_counter()
         elapsed = now - fps_start
@@ -174,7 +193,8 @@ def main():
         print(f"  Min FPS:          {min(fps_history):.1f}")
         print(f"  Max FPS:          {max(fps_history):.1f}")
         target_hit = sum(1 for f in fps_history if f >= TARGET_FPS)
-        print(f"  Iznad {TARGET_FPS} FPS:  {target_hit}/{len(fps_history)} ({target_hit/len(fps_history)*100:.0f}%)")
+        print(
+            f"  Iznad {TARGET_FPS} FPS:  {target_hit}/{len(fps_history)} ({target_hit/len(fps_history)*100:.0f}%)")
 
     print("=" * 60)
 
